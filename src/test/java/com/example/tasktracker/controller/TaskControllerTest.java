@@ -37,6 +37,7 @@ import static org.hamcrest.Matchers.hasSize;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -275,6 +276,7 @@ class TaskControllerTest {
         when(taskService.newStatus(
                 eq(1L),
                 any(UpdateTaskStatusRequest.class),
+                isNull(),
                 eq(USERNAME)
         )).thenReturn(task(
                 1L,
@@ -297,6 +299,7 @@ class TaskControllerTest {
         when(taskService.newStatus(
                 eq(1L),
                 any(UpdateTaskStatusRequest.class),
+                isNull(),
                 eq(USERNAME)
         )).thenThrow(new InvalidStatusTransitionException(
                 "Нельзя изменить статус после перехода в DONE."
@@ -327,8 +330,12 @@ class TaskControllerTest {
                 new HashSet<>()
         );
 
-        when(taskService.newPriority(1L, TaskPriority.LOW, USERNAME))
-                .thenReturn(updated);
+        when(taskService.newPriority(
+                eq(1L),
+                eq(TaskPriority.LOW),
+                isNull(),
+                eq(USERNAME)
+        )).thenReturn(updated);
 
         mockMvc.perform(patch("/api/tasks/1/priority")
                         .with(authenticatedAsTestUser())
@@ -341,6 +348,7 @@ class TaskControllerTest {
         verify(taskService).newPriority(
                 1L,
                 TaskPriority.LOW,
+                null,
                 USERNAME
         );
     }
@@ -348,10 +356,14 @@ class TaskControllerTest {
     @Test
     void changePriority_unknownTask_returns404WithApiError() throws Exception {
 
-        when(taskService.newPriority(eq(999L), any(), eq(USERNAME)))
-                .thenThrow(new TaskNotFoundException(
-                        "Объект с таким id не найден."
-                ));
+        when(taskService.newPriority(
+                eq(999L),
+                any(TaskPriority.class),
+                isNull(),
+                eq(USERNAME)
+        )).thenThrow(new TaskNotFoundException(
+                "Объект с таким id не найден."
+        ));
 
         mockMvc.perform(patch("/api/tasks/999/priority")
                         .with(authenticatedAsTestUser())

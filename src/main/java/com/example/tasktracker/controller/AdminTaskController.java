@@ -23,8 +23,8 @@ public class AdminTaskController {
         List<Task> tasks = taskService.getAllTasksForAdmin();
         List<TaskResponse> responses = new ArrayList<>();
 
-        for (Task t:tasks){
-            TaskResponse taskResponse = new TaskResponse(t.getId(),t.getTitle(),t.getDescription(),t.getPriority(),t.getStatus(),t.getTags());
+        for (Task t : tasks) {
+            TaskResponse taskResponse = new TaskResponse(t);
             responses.add(taskResponse);
         }
         return responses;

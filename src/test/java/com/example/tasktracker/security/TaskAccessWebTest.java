@@ -25,6 +25,7 @@ import java.util.List;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -197,6 +198,7 @@ class TaskAccessWebTest {
                 .newStatus(
                         eq(42L),
                         any(com.example.tasktracker.dto.UpdateTaskStatusRequest.class),
+                        isNull(),
                         eq(USERNAME)
                 );
 
@@ -211,6 +213,7 @@ class TaskAccessWebTest {
         verify(taskService).newStatus(
                 eq(42L),
                 any(com.example.tasktracker.dto.UpdateTaskStatusRequest.class),
+                isNull(),
                 eq(USERNAME)
         );
     }
@@ -221,7 +224,12 @@ class TaskAccessWebTest {
 
         doThrow(new TaskNotFoundException("Task not found"))
                 .when(taskService)
-                .newPriority(42L, TaskPriority.LOW, USERNAME);
+                .newPriority(
+                        eq(42L),
+                        eq(TaskPriority.LOW),
+                        isNull(),
+                        eq(USERNAME)
+                );
 
         mockMvc.perform(patch("/api/tasks/" + TASK_ID + "/priority")
                         .with(asUser(USERNAME))
@@ -231,7 +239,12 @@ class TaskAccessWebTest {
                                 """))
                 .andExpect(status().isNotFound());
 
-        verify(taskService).newPriority(42L, TaskPriority.LOW, USERNAME);
+        verify(taskService).newPriority(
+                eq(42L),
+                eq(TaskPriority.LOW),
+                isNull(),
+                eq(USERNAME)
+        );
     }
 
     // 11. Нельзя добавлять тег к чужой задаче.
@@ -270,8 +283,8 @@ class TaskAccessWebTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
-                                  "title":"Hacked title",
-                                  "description":"Hacked description"
+                                    "title":"Hacked title",
+                                    "description":"Hacked description"
                                 }
                                 """))
                 .andExpect(status().isNotFound());

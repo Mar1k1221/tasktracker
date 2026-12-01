@@ -11,6 +11,8 @@ public class Task {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private  Long id;
+    @Version
+    private Long version;
     @Column(nullable = false,length = 100)
     private  String title;
     @Column(length = 500)
@@ -28,6 +30,7 @@ public class Task {
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "owner_id",nullable=false)
     private AppUser owner;
+
 
     public Task(Long id, String title, String description, TaskPriority priority, TaskStatus status, Set<String> tags) {
         this.id = id;
@@ -72,6 +75,10 @@ public class Task {
 
     public long getId() {
         return id;
+    }
+
+    public Long getVersion() {
+        return version;
     }
 
     public void setStatus(TaskStatus status) {

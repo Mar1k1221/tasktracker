@@ -1,15 +1,14 @@
 package com.example.tasktracker;
 
 import com.example.tasktracker.service.TaskService;
-import org.junit.jupiter.api.Assertions;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Tag;
-import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.*;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.reactive.AutoConfigureWebTestClient;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -66,8 +65,7 @@ class TaskApiIntegrationTest {
 
     @Autowired
     private PasswordEncoder passwordEncoder;
-    @Autowired
-    private TaskService taskService;
+
 
     private WebTestClient rest;
 
@@ -293,6 +291,100 @@ class TaskApiIntegrationTest {
                 .param("taskId", Long.parseLong(taskId))
                 .query(Integer.class)
                 .single();
+
+        Assertions.assertEquals(1, tagsCount);
+    }
+    @RepeatedTest(20)
+    void addSameTagInParallel_onlyOneRequestWins() throws Exception {
+
+        int threadCount = 20;
+
+
+        String taskId = createTask(
+                rest,
+                "Parallel tags " + UUID.randomUUID()
+        );
+
+
+        String tag = "backend";
+
+        CountDownLatch ready = new CountDownLatch(threadCount);
+        CountDownLatch start = new CountDownLatch(1);
+
+        List<Future<Integer>> futures = new ArrayList<>();
+        List<Integer> statuses = new ArrayList<>();
+
+        try (ExecutorService pool =
+                     Executors.newFixedThreadPool(threadCount)) {
+
+            for (int i = 0; i < threadCount; i++) {
+
+                futures.add(pool.submit(() -> {
+
+                    ready.countDown();
+
+                    if (!start.await(10, TimeUnit.SECONDS)) {
+                        throw new IllegalStateException(
+                                "Поток не дождался общего старта"
+                        );
+                    }
+
+                    return rest.post()
+                            .uri("/api/tasks/{id}/tags", taskId)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .bodyValue(Map.of("tag", tag))
+                            .exchange()
+                            .returnResult(String.class)
+                            .getStatus()
+                            .value();
+                }));
+            }
+
+            boolean allReady = ready.await(10, TimeUnit.SECONDS);
+
+            start.countDown();
+
+            Assertions.assertTrue(
+                    allReady,
+                    "Не все потоки подготовились к старту"
+            );
+
+            for (Future<Integer> future : futures) {
+                statuses.add(future.get(60, TimeUnit.SECONDS));
+            }
+        }
+
+        System.out.println("Все статусы запросов: " + statuses);
+
+        long created = statuses.stream()
+                .filter(code -> code == 201)
+                .count();
+
+        long conflicts = statuses.stream()
+                .filter(code -> code == 409)
+                .count();
+
+        long serverErrors = statuses.stream()
+                .filter(code -> code == 500)
+                .count();
+
+        System.out.println("HTTP 201: " + created);
+        System.out.println("HTTP 409: " + conflicts);
+        System.out.println("HTTP 500: " + serverErrors);
+
+        Assertions.assertEquals(threadCount, statuses.size());
+        Assertions.assertEquals(1, created);
+        Assertions.assertEquals(19, conflicts);
+        Assertions.assertEquals(0, serverErrors);
+
+
+        Integer tagsCount = jdbc.sql(
+                        "SELECT count(*) FROM task_tags WHERE task_id = :taskId")
+                .param("taskId", Long.parseLong(taskId))
+                .query(Integer.class)
+                .single();
+
+        System.out.println("Количество тегов в БД: " + tagsCount);
 
         Assertions.assertEquals(1, tagsCount);
     }
@@ -836,77 +928,7 @@ class TaskApiIntegrationTest {
                 .expectStatus()
                 .isEqualTo(405);
     }
-    @Test
-    void shouldExposeUnsafeArrayListWithParallelRequests() throws Exception {
 
-        int threadCount = 50;
-
-        @SuppressWarnings("unchecked")
-        List<String> recent = (List<String>) ReflectionTestUtils
-                .getField(taskService, "recent");
-
-        Assertions.assertNotNull(recent);
-
-        int before = recent.size();
-
-        CountDownLatch ready = new CountDownLatch(threadCount);
-        CountDownLatch start = new CountDownLatch(1);
-
-        List<Future<Integer>> futures = new ArrayList<>();
-
-        try (ExecutorService pool = Executors.newFixedThreadPool(threadCount)) {
-
-            for (int i = 0; i < threadCount; i++) {
-
-                String title = "Parallel task " + UUID.randomUUID();
-
-                futures.add(pool.submit(() -> {
-
-                    ready.countDown();
-
-                    if (!start.await(10, TimeUnit.SECONDS)) {
-                        throw new IllegalStateException("Не удалось дождаться старта");
-                    }
-
-                    return rest.post()
-                            .uri("/api/tasks")
-                            .contentType(MediaType.APPLICATION_JSON)
-                            .bodyValue(Map.of(
-                                    "title", title,
-                                    "description", "Parallel test",
-                                    "priority", "HIGH"
-                            ))
-                            .exchange()
-                            .returnResult(String.class)
-                            .getStatus()
-                            .value();
-                }));
-            }
-
-            boolean allReady = ready.await(10, TimeUnit.SECONDS);
-            start.countDown();
-
-            Assertions.assertTrue(allReady, "Не все потоки подготовились к старту");
-
-            List<Integer> statuses = new ArrayList<>();
-
-            for (Future<Integer> future : futures) {
-                statuses.add(future.get(60, TimeUnit.SECONDS));
-            }
-
-            long created = statuses.stream()
-                    .filter(status -> status == 201)
-                    .count();
-
-            System.out.println("HTTP-статусы: " + statuses);
-            System.out.println("Успешно создано задач: " + created);
-        }
-
-        int added = recent.size() - before;
-
-        System.out.println("Ожидалось записей в recent: " + threadCount);
-        System.out.println("Фактически записано: " + added);
-    }
     @Test
     void shouldRegisterOnlyOneUserWithSameUsername() throws Exception {
 
@@ -993,5 +1015,275 @@ class TaskApiIntegrationTest {
 
         Assertions.assertEquals(1L, usersCount);
     }
+    @Test
+    void staleIfMatchReturns412AndKeepsLatestValue() {
 
+        // Создаём задачу
+        String taskId = createTask(
+                rest,
+                "ETag test " + UUID.randomUUID()
+        );
+
+
+        var initialResponse = rest.get()
+                .uri("/api/tasks/{id}", taskId)
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody(Map.class)
+                .returnResult();
+
+        String oldEtag = initialResponse
+                .getResponseHeaders()
+                .getFirst(HttpHeaders.ETAG);
+
+        Assertions.assertNotNull(oldEtag);
+
+
+        var updateResponse = rest.patch()
+                .uri("/api/tasks/{id}/priority", taskId)
+                .header(HttpHeaders.IF_MATCH, oldEtag)
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(Map.of("priority", "LOW"))
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody(Map.class)
+                .returnResult();
+
+        String newEtag = updateResponse
+                .getResponseHeaders()
+                .getFirst(HttpHeaders.ETAG);
+
+        Assertions.assertNotNull(newEtag);
+        Assertions.assertNotEquals(oldEtag, newEtag);
+
+
+        Map<?, ?> updatedBody = updateResponse.getResponseBody();
+
+        Assertions.assertNotNull(updatedBody);
+        Assertions.assertEquals(
+                newEtag.replace("\"", ""),
+                String.valueOf(updatedBody.get("version"))
+        );
+
+
+        rest.patch()
+                .uri("/api/tasks/{id}/priority", taskId)
+                .header(HttpHeaders.IF_MATCH, oldEtag)
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(Map.of("priority", "MEDIUM"))
+                .exchange()
+                .expectStatus()
+                .isEqualTo(HttpStatus.PRECONDITION_FAILED);
+
+
+        String priorityInDatabase = jdbc.sql(
+                        "SELECT priority FROM tasks WHERE id = :id")
+                .param("id", Long.parseLong(taskId))
+                .query(String.class)
+                .single();
+
+        Assertions.assertEquals("LOW", priorityInDatabase);
+    }
+    private int patchPriority(
+            WebTestClient client,
+            String taskId,
+            String etag,
+            String priority) {
+
+        return client.patch()
+                .uri("/api/tasks/{id}/priority", taskId)
+                .header(HttpHeaders.IF_MATCH, etag)
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(Map.of("priority", priority))
+                .exchange()
+                .returnResult(String.class)
+                .getStatus()
+                .value();
+    }
+    @RepeatedTest(20)
+    void changePriority_twoParallelSameVersion_exactlyOneWins()
+            throws Exception {
+
+        // Создаём задачу
+        String taskId = createTask(
+                rest,
+                "Parallel priority " + UUID.randomUUID()
+        );
+
+        // Получаем исходный ETag
+        String etag = rest.get()
+                .uri("/api/tasks/{id}", taskId)
+                .exchange()
+                .expectStatus().isOk()
+                .returnResult(String.class)
+                .getResponseHeaders()
+                .getFirst(HttpHeaders.ETAG);
+
+        Assertions.assertNotNull(etag);
+
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+
+        List<Future<Integer>> futures = new ArrayList<>();
+
+        List<Integer> statuses = new ArrayList<>();
+
+        try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
+
+            for (String priority : List.of("LOW", "MEDIUM")) {
+
+                futures.add(pool.submit(() -> {
+
+                    ready.countDown();
+
+                    if (!start.await(10, TimeUnit.SECONDS)) {
+                        throw new IllegalStateException(
+                                "Поток не дождался общего старта"
+                        );
+                    }
+
+                    return patchPriority(rest, taskId, etag, priority);
+                }));
+            }
+
+            boolean allReady = ready.await(10, TimeUnit.SECONDS);
+
+            Assertions.assertTrue(allReady);
+
+            // Одновременно разрешаем обоим запросам продолжить работу
+            start.countDown();
+
+            for (Future<Integer> future : futures) {
+                statuses.add(future.get(60, TimeUnit.SECONDS));
+            }
+        }
+
+        System.out.println("Результаты запросов: " + statuses);
+
+        long successful = statuses.stream()
+                .filter(code -> code == 200)
+                .count();
+
+        long conflicts = statuses.stream()
+                .filter(code -> code == 409 || code == 412)
+                .count();
+
+        Assertions.assertEquals(2, statuses.size());
+        Assertions.assertEquals(1, successful);
+        Assertions.assertEquals(1, conflicts);
+
+        // Проверяем версию непосредственно в PostgreSQL
+        Long version = jdbc.sql(
+                        "SELECT version FROM tasks WHERE id = :id")
+                .param("id", Long.parseLong(taskId))
+                .query(Long.class)
+                .single();
+
+        System.out.println("Версия задачи в БД: " + version);
+
+        Assertions.assertEquals(1L, version);
+    }
+    @RepeatedTest(20)
+    void changeStatus_twoParallelSameVersion_exactlyOneWins()
+            throws Exception {
+
+        // Создаём задачу со статусом NEW
+        String taskId = createTask(
+                rest,
+                "Parallel status " + UUID.randomUUID()
+        );
+
+        // Получаем исходный ETag
+        String etag = rest.get()
+                .uri("/api/tasks/{id}", taskId)
+                .exchange()
+                .expectStatus().isOk()
+                .returnResult(String.class)
+                .getResponseHeaders()
+                .getFirst(HttpHeaders.ETAG);
+
+        Assertions.assertNotNull(etag);
+
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+
+        List<Future<Integer>> futures = new ArrayList<>();
+        List<Integer> statuses = new ArrayList<>();
+
+        try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
+
+            for (String status : List.of("IN_PROGRESS", "CANCELLED")) {
+
+                futures.add(pool.submit(() -> {
+
+                    ready.countDown();
+
+                    if (!start.await(10, TimeUnit.SECONDS)) {
+                        throw new IllegalStateException(
+                                "Поток не дождался общего старта"
+                        );
+                    }
+
+                    return rest.patch()
+                            .uri("/api/tasks/{id}/status", taskId)
+                            .header(HttpHeaders.IF_MATCH, etag)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .bodyValue(Map.of("status", status))
+                            .exchange()
+                            .returnResult(String.class)
+                            .getStatus()
+                            .value();
+                }));
+            }
+
+            boolean allReady = ready.await(10, TimeUnit.SECONDS);
+
+            Assertions.assertTrue(
+                    allReady,
+                    "Не все потоки подготовились к старту"
+            );
+
+            start.countDown();
+
+            for (Future<Integer> future : futures) {
+                statuses.add(future.get(60, TimeUnit.SECONDS));
+            }
+        }
+
+        System.out.println("Результаты запросов: " + statuses);
+
+        long successful = statuses.stream()
+                .filter(code -> code == 200)
+                .count();
+
+        long conflicts = statuses.stream()
+                .filter(code -> code == 409 || code == 412)
+                .count();
+
+        Assertions.assertEquals(2, statuses.size());
+        Assertions.assertEquals(1, successful);
+        Assertions.assertEquals(1, conflicts);
+
+        // Проверяем итоговый статус в PostgreSQL
+        String finalStatus = jdbc.sql(
+                        "SELECT status FROM tasks WHERE id = :id")
+                .param("id", Long.parseLong(taskId))
+                .query(String.class)
+                .single();
+
+        System.out.println("Итоговый статус задачи: " + finalStatus);
+
+        Assertions.assertTrue(
+                List.of("IN_PROGRESS", "CANCELLED").contains(finalStatus)
+        );
+
+        // Проверяем версию в PostgreSQL
+        Long version = jdbc.sql(
+                        "SELECT version FROM tasks WHERE id = :id")
+                .param("id", Long.parseLong(taskId))
+                .query(Long.class)
+                .single();
+
+        Assertions.assertEquals(1L, version);
+    }
 }

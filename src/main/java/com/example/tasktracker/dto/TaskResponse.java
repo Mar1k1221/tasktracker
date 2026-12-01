@@ -8,14 +8,17 @@ import java.util.Set;
 
 public class TaskResponse {
     private final Long id;
+    private final Long version;
     private final String title;
     private final String description;
     private final TaskPriority priority;
     private final TaskStatus status;
     private final Set<String> tags;
 
-    public TaskResponse(Long id, String title, String description, TaskPriority priority, TaskStatus status, Set<String> tags) {
+
+    public TaskResponse(Long id,Long version, String title, String description, TaskPriority priority, TaskStatus status, Set<String> tags) {
         this.id = id;
+        this.version=version;
         this.title = title;
         this.description = description;
         this.priority = priority;
@@ -25,6 +28,7 @@ public class TaskResponse {
 
     public TaskResponse(Task task) {
         this.id = task.getId();
+        this.version= task.getVersion();
         this.title = task.getTitle();
         this.description = task.getDescription();
         this.priority = task.getPriority();
@@ -34,6 +38,10 @@ public class TaskResponse {
 
     public Long getId() {
         return id;
+    }
+
+    public Long getVersion() {
+        return version;
     }
 
     public Set<String> getTags() {

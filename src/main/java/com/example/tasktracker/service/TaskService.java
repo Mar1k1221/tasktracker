@@ -6,6 +6,7 @@ import com.example.tasktracker.dto.UpdateTaskRequest;
 import com.example.tasktracker.dto.UpdateTaskStatusRequest;
 import com.example.tasktracker.exception.ConflictException;
 import com.example.tasktracker.exception.InvalidStatusTransitionException;
+import com.example.tasktracker.exception.StaleTaskException;
 import com.example.tasktracker.exception.TaskNotFoundException;
 import com.example.tasktracker.model.*;
 
@@ -84,24 +85,63 @@ public class TaskService
     }
 
 
-@Transactional
-    public Task newStatus(Long id, UpdateTaskStatusRequest status,String username) {
-        Task t1=taskRepository.findByIdAndOwner_Username(id,username)
-        .orElseThrow(() -> new TaskNotFoundException("Обьект с таким id не найден."));
-    TaskStatus oldStatus = t1.getStatus();
-        if (!t1.getStatus().status_transition(status.getStatus())) {
-            throw new InvalidStatusTransitionException("Недопустимый переход статуса: "
-                    + t1.getStatus() + " -> " + status.getStatus());
+    @Transactional
+    public Task newStatus(
+            Long id,
+            UpdateTaskStatusRequest status,
+            Long expectedVersion,
+            String username) {
+
+        Task task = taskRepository.findByIdAndOwner_Username(id, username)
+                .orElseThrow(() ->
+                        new TaskNotFoundException("Объект с таким id не найден."));
+
+        // Проверяем версию, которую передал клиент
+        if (expectedVersion != null
+                && !expectedVersion.equals(task.getVersion())) {
+            throw new StaleTaskException();
         }
-        t1.setStatus(status.getStatus());
-        Task saved = taskRepository.save(t1);
-        log.info("Изменен статус задачи id={} c {} на {} владельцем {}", saved.getId(),oldStatus,saved.getStatus(),username);
+
+        TaskStatus oldStatus = task.getStatus();
+
+        if (!task.getStatus().status_transition(status.getStatus())) {
+            throw new InvalidStatusTransitionException(
+                    "Недопустимый переход статуса: "
+                            + task.getStatus() + " -> " + status.getStatus()
+            );
+        }
+
+        task.setStatus(status.getStatus());
+
+        Task saved = taskRepository.save(task);
+
+        log.info(
+                "Изменен статус задачи id={} c {} на {} владельцем {}",
+                saved.getId(),
+                oldStatus,
+                saved.getStatus(),
+                username
+        );
+
         return saved;
     }
+
     @Transactional
-    public Task newPriority(Long id, TaskPriority priority,String username) {
-        Task task = taskRepository.findByIdAndOwner_Username(id,username)
-                .orElseThrow(() -> new TaskNotFoundException("Объект с таким id не найден."));
+    public Task newPriority(
+            Long id,
+            TaskPriority priority,
+            Long expectedVersion,
+            String username) {
+
+        Task task = taskRepository.findByIdAndOwner_Username(id, username)
+                .orElseThrow(() ->
+                        new TaskNotFoundException("Объект с таким id не найден."));
+
+
+        if (expectedVersion != null
+                && !expectedVersion.equals(task.getVersion())) {
+            throw new StaleTaskException();
+        }
 
         if (task.getPriority() != priority) {
             task.setPriority(priority);

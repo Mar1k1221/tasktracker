@@ -31,6 +31,7 @@ import static org.assertj.core.api.AssertionsForClassTypes.assertThat;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
+import org.springframework.test.util.ReflectionTestUtils;
 
 @ExtendWith(MockitoExtension.class)
 class TaskServiceTest {
@@ -66,7 +67,14 @@ class TaskServiceTest {
                 .thenReturn(Optional.of(owner));
 
         when(taskRepository.save(any(Task.class)))
-                .thenAnswer(invocation -> invocation.getArgument(0));
+                .thenAnswer(invocation -> {
+                    Task savedTask = invocation.getArgument(0);
+
+
+                    ReflectionTestUtils.setField(savedTask, "id", 1L);
+
+                    return savedTask;
+                });
 
         taskService.save(request, USERNAME);
 
@@ -98,7 +106,7 @@ class TaskServiceTest {
 
         assertThrows(
                 InvalidStatusTransitionException.class,
-                () -> taskService.newStatus(1L, request, USERNAME)
+                () -> taskService.newStatus(1L, request, null, USERNAME)
         );
 
         verify(taskRepository, never()).save(any());
@@ -120,6 +128,7 @@ class TaskServiceTest {
                 () -> taskService.newStatus(
                         1L,
                         new UpdateTaskStatusRequest(TaskStatus.DONE),
+                        null,
                         USERNAME
                 )
         );
@@ -143,6 +152,7 @@ class TaskServiceTest {
                 () -> taskService.newStatus(
                         1L,
                         new UpdateTaskStatusRequest(TaskStatus.NEW),
+                        null,
                         USERNAME
                 )
         );
@@ -178,6 +188,7 @@ class TaskServiceTest {
         Task result = taskService.newPriority(
                 1L,
                 TaskPriority.MEDIUM,
+                null,
                 USERNAME
         );
 

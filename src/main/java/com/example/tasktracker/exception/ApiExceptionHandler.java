@@ -7,6 +7,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -123,6 +124,38 @@ public class ApiExceptionHandler {
 
         return ResponseEntity
                 .status(HttpStatus.UNSUPPORTED_MEDIA_TYPE)
+                .body(apiError);
+    }
+    @ExceptionHandler(StaleTaskException.class)
+    public ResponseEntity<ApiError> handleStaleTask(
+            StaleTaskException exception,
+            HttpServletRequest request) {
+
+        ApiError apiError = new ApiError(
+                "PRECONDITION_FAILED",
+                exception.getMessage(),
+                request.getRequestURI(),
+                LocalDateTime.now()
+        );
+
+        return ResponseEntity
+                .status(HttpStatus.PRECONDITION_FAILED)
+                .body(apiError);
+    }
+    @ExceptionHandler(ObjectOptimisticLockingFailureException.class)
+    public ResponseEntity<ApiError> handleOptimisticLock(
+            ObjectOptimisticLockingFailureException exception,
+            HttpServletRequest request) {
+
+        ApiError apiError = new ApiError(
+                "CONCURRENT_MODIFICATION",
+                "Задачу одновременно изменил другой запрос",
+                request.getRequestURI(),
+                LocalDateTime.now()
+        );
+
+        return ResponseEntity
+                .status(HttpStatus.CONFLICT)
                 .body(apiError);
     }
 
