@@ -197,4 +197,11 @@ public class TaskController {
             throw new StaleTaskException();
         }
     }
+    @PatchMapping("/{id}/due")
+    public ResponseEntity<TaskResponse> updateDueDate(@PathVariable Long id,@RequestBody UpdateTaskDueDateRequest request, @AuthenticationPrincipal Jwt jwt){
+        Task task = taskService.updateDueDate(id,request,jwt.getSubject());
+        return ResponseEntity.ok()
+                .eTag(String.valueOf(task.getVersion()))
+                .body(new TaskResponse(task));
+    }
 }

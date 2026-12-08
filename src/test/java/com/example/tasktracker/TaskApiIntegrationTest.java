@@ -1,11 +1,17 @@
 package com.example.tasktracker;
 
-import com.example.tasktracker.service.TaskService;
-import org.junit.jupiter.api.*;
-
+import com.example.tasktracker.scheduler.DueReminderJob;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.RepeatedTest;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.reactive.AutoConfigureWebTestClient;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -13,21 +19,19 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.web.reactive.server.WebTestClient;
-
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
-import java.util.*;
-
-import org.junit.jupiter.api.extension.ExtendWith;
-
-import org.springframework.boot.test.system.CapturedOutput;
-import org.springframework.boot.test.system.OutputCaptureExtension;
-import com.example.tasktracker.service.TaskService;
-import org.springframework.test.util.ReflectionTestUtils;
-
+import java.time.Clock;
+import java.time.Duration;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -42,11 +46,12 @@ import java.util.concurrent.TimeUnit;
                 "management.endpoint.health.probes.enabled=true",
                 "management.endpoint.health.group.readiness.include=readinessState,db",
                 "management.endpoint.health.show-details=when-authorized",
-                "management.endpoint.health.roles=ADMIN"
+                "management.endpoint.health.roles=ADMIN",
+                "app.scheduling.enabled=false"
         }
 )
 @Testcontainers
-@AutoConfigureWebTestClient
+@AutoConfigureWebTestClient(timeout = "PT30S")
 @Tag("integration")
 class TaskApiIntegrationTest {
 
@@ -65,6 +70,10 @@ class TaskApiIntegrationTest {
 
     @Autowired
     private PasswordEncoder passwordEncoder;
+    @Autowired
+    private DueReminderJob dueReminderJob;
+    @Autowired
+    private Clock clock;
 
 
     private WebTestClient rest;
@@ -179,6 +188,15 @@ class TaskApiIntegrationTest {
                 .query(Long.class)
                 .single();
     }
+    private long countRemindersByTaskId(String taskId) {
+
+        return jdbc.sql(
+                        "SELECT count(*) FROM reminders WHERE task_id = :taskId"
+                )
+                .param("taskId", Long.parseLong(taskId))
+                .query(Long.class)
+                .single();
+    }
 
     @Test
     void fullTaskLifecycle_createReadUpdateList() {
@@ -218,14 +236,18 @@ class TaskApiIntegrationTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(Map.of("status", "IN_PROGRESS"))
                 .exchange()
-                .expectStatus().isOk();
+                .expectStatus().isOk()
+                .expectBody()
+                .returnResult();
 
         rest.patch()
                 .uri("/api/tasks/" + taskId + "/status")
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(Map.of("status", "DONE"))
                 .exchange()
-                .expectStatus().isOk();
+                .expectStatus().isOk()
+                .expectBody()
+                .returnResult();
 
         rest.get()
                 .uri("/api/tasks")
@@ -256,14 +278,18 @@ class TaskApiIntegrationTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(Map.of("status", "CANCELLED"))
                 .exchange()
-                .expectStatus().isOk();
+                .expectStatus().isOk()
+                .expectBody()
+                .returnResult();
 
         rest.patch()
                 .uri("/api/tasks/" + taskId + "/status")
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(Map.of("status", "NEW"))
                 .exchange()
-                .expectStatus().isBadRequest();
+                .expectStatus().isBadRequest()
+                .expectBody()
+                .returnResult();
     }
 
     @Test
@@ -276,14 +302,18 @@ class TaskApiIntegrationTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(Map.of("tag", "backend"))
                 .exchange()
-                .expectStatus().isCreated();
+                .expectStatus().isCreated()
+                .expectBody()
+                .returnResult();
 
         rest.post()
                 .uri("/api/tasks/" + taskId + "/tags")
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(Map.of("tag", "backend"))
                 .exchange()
-                .expectStatus().isEqualTo(409);
+                .expectStatus().isEqualTo(409)
+                .expectBody()
+                .returnResult();
 
         Integer tagsCount = jdbc.sql(
                         "SELECT count(*) FROM task_tags WHERE task_id = :taskId"
@@ -334,7 +364,8 @@ class TaskApiIntegrationTest {
                             .contentType(MediaType.APPLICATION_JSON)
                             .bodyValue(Map.of("tag", tag))
                             .exchange()
-                            .returnResult(String.class)
+                            .expectBody()
+                            .returnResult()
                             .getStatus()
                             .value();
                 }));
@@ -399,12 +430,16 @@ class TaskApiIntegrationTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(Map.of("tag", "newtag"))
                 .exchange()
-                .expectStatus().isCreated();
+                .expectStatus().isCreated()
+                .expectBody()
+                .returnResult();
 
         rest.delete()
                 .uri("/api/tasks/" + taskId)
                 .exchange()
-                .expectStatus().isNoContent();
+                .expectStatus().isNoContent()
+                .expectBody()
+                .returnResult();
 
         Integer tagsCount = jdbc.sql(
                         "SELECT count(*) FROM task_tags WHERE task_id = :taskId"
@@ -428,7 +463,9 @@ class TaskApiIntegrationTest {
                         "priority", "MEDIUM"
                 ))
                 .exchange()
-                .expectStatus().isCreated();
+                .expectStatus().isCreated()
+                .expectBody()
+                .returnResult();
 
         Map<?, ?> apiResponse = rest.get()
                 .uri("/api/tasks/statistics")
@@ -485,7 +522,9 @@ class TaskApiIntegrationTest {
         webTestClient.get()
                 .uri("/api/tasks")
                 .exchange()
-                .expectStatus().isUnauthorized();
+                .expectStatus().isUnauthorized()
+                .expectBody()
+                .returnResult();
     }
 
     @Test
@@ -533,7 +572,9 @@ class TaskApiIntegrationTest {
         bobClient.get()
                 .uri("/api/tasks/" + taskId)
                 .exchange()
-                .expectStatus().isNotFound();
+                .expectStatus().isNotFound()
+                .expectBody()
+                .returnResult();
 
         Assertions.assertEquals(1L, countTasksById(taskId));
     }
@@ -557,7 +598,9 @@ class TaskApiIntegrationTest {
                         "description", "Hacked description"
                 ))
                 .exchange()
-                .expectStatus().isNotFound();
+                .expectStatus().isNotFound()
+                .expectBody()
+                .returnResult();
 
         String actualTitle = jdbc.sql(
                         "SELECT title FROM tasks WHERE id = :taskId"
@@ -583,7 +626,9 @@ class TaskApiIntegrationTest {
         bobClient.delete()
                 .uri("/api/tasks/" + taskId)
                 .exchange()
-                .expectStatus().isNotFound();
+                .expectStatus().isNotFound()
+                .expectBody()
+                .returnResult();
 
         Assertions.assertEquals(1L, countTasksById(taskId));
     }
@@ -604,7 +649,9 @@ class TaskApiIntegrationTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(Map.of("status", "IN_PROGRESS"))
                 .exchange()
-                .expectStatus().isNotFound();
+                .expectStatus().isNotFound()
+                .expectBody()
+                .returnResult();
 
         String actualStatus = jdbc.sql(
                         "SELECT status FROM tasks WHERE id = :taskId"
@@ -632,7 +679,9 @@ class TaskApiIntegrationTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(Map.of("priority", "LOW"))
                 .exchange()
-                .expectStatus().isNotFound();
+                .expectStatus().isNotFound()
+                .expectBody()
+                .returnResult();
 
         String actualPriority = jdbc.sql(
                         "SELECT priority FROM tasks WHERE id = :taskId"
@@ -660,7 +709,9 @@ class TaskApiIntegrationTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(Map.of("tag", "hacked"))
                 .exchange()
-                .expectStatus().isNotFound();
+                .expectStatus().isNotFound()
+                .expectBody()
+                .returnResult();
 
         Integer tagCount = jdbc.sql(
                         "SELECT count(*) FROM task_tags WHERE task_id = :taskId"
@@ -678,7 +729,9 @@ class TaskApiIntegrationTest {
         rest.get()
                 .uri("/api/admin/tasks")
                 .exchange()
-                .expectStatus().isForbidden();
+                .expectStatus().isForbidden()
+                .expectBody()
+                .returnResult();
     }
 
     @Test
@@ -697,7 +750,9 @@ class TaskApiIntegrationTest {
         adminClient.get()
                 .uri("/api/admin/tasks")
                 .exchange()
-                .expectStatus().isOk();
+                .expectStatus().isOk()
+                .expectBody()
+                .returnResult();
     }
 
     @Test
@@ -746,7 +801,9 @@ class TaskApiIntegrationTest {
                         "password", TEST_PASSWORD
                 ))
                 .exchange()
-                .expectStatus().isEqualTo(409);
+                .expectStatus().isEqualTo(409)
+                .expectBody()
+                .returnResult();
 
         Integer userCount = jdbc.sql(
                         "SELECT count(*) FROM users WHERE username = :username"
@@ -853,7 +910,9 @@ class TaskApiIntegrationTest {
         webTestClient.get()
                 .uri("/actuator/info")
                 .exchange()
-                .expectStatus().isUnauthorized();
+                .expectStatus().isUnauthorized()
+                .expectBody()
+                .returnResult();
     }
 
     @Test
@@ -862,7 +921,9 @@ class TaskApiIntegrationTest {
         rest.get()
                 .uri("/actuator/info")
                 .exchange()
-                .expectStatus().isForbidden();
+                .expectStatus().isForbidden()
+                .expectBody()
+                .returnResult();
     }
 
     @Test
@@ -881,7 +942,9 @@ class TaskApiIntegrationTest {
         adminClient.get()
                 .uri("/actuator/info")
                 .exchange()
-                .expectStatus().isOk();
+                .expectStatus().isOk()
+                .expectBody()
+                .returnResult();
     }
     @ExtendWith(OutputCaptureExtension.class)
     @Test
@@ -903,7 +966,9 @@ class TaskApiIntegrationTest {
         client.get()
                 .uri("/api/tasks")
                 .exchange()
-                .expectStatus().isOk();
+                .expectStatus().isOk()
+                .expectBody()
+                .returnResult();
 
 
         String logs = output.getAll();
@@ -926,7 +991,9 @@ class TaskApiIntegrationTest {
                 .uri("/api/tasks")
                 .exchange()
                 .expectStatus()
-                .isEqualTo(405);
+                .isEqualTo(405)
+                .expectBody()
+                .returnResult();
     }
 
     @Test
@@ -964,7 +1031,8 @@ class TaskApiIntegrationTest {
                                     "password", TEST_PASSWORD
                             ))
                             .exchange()
-                            .returnResult(String.class)
+                            .expectBody()
+                            .returnResult()
                             .getStatus()
                             .value();
                 }));
@@ -1073,7 +1141,9 @@ class TaskApiIntegrationTest {
                 .bodyValue(Map.of("priority", "MEDIUM"))
                 .exchange()
                 .expectStatus()
-                .isEqualTo(HttpStatus.PRECONDITION_FAILED);
+                .isEqualTo(HttpStatus.PRECONDITION_FAILED)
+                .expectBody()
+                .returnResult();
 
 
         String priorityInDatabase = jdbc.sql(
@@ -1096,7 +1166,8 @@ class TaskApiIntegrationTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(Map.of("priority", priority))
                 .exchange()
-                .returnResult(String.class)
+                .expectBody()
+                .returnResult()
                 .getStatus()
                 .value();
     }
@@ -1115,7 +1186,8 @@ class TaskApiIntegrationTest {
                 .uri("/api/tasks/{id}", taskId)
                 .exchange()
                 .expectStatus().isOk()
-                .returnResult(String.class)
+                .expectBody()
+                .returnResult()
                 .getResponseHeaders()
                 .getFirst(HttpHeaders.ETAG);
 
@@ -1198,7 +1270,8 @@ class TaskApiIntegrationTest {
                 .uri("/api/tasks/{id}", taskId)
                 .exchange()
                 .expectStatus().isOk()
-                .returnResult(String.class)
+                .expectBody()
+                .returnResult()
                 .getResponseHeaders()
                 .getFirst(HttpHeaders.ETAG);
 
@@ -1230,7 +1303,8 @@ class TaskApiIntegrationTest {
                             .contentType(MediaType.APPLICATION_JSON)
                             .bodyValue(Map.of("status", status))
                             .exchange()
-                            .returnResult(String.class)
+                            .expectBody()
+                            .returnResult()
                             .getStatus()
                             .value();
                 }));
@@ -1285,5 +1359,159 @@ class TaskApiIntegrationTest {
                 .single();
 
         Assertions.assertEquals(1L, version);
+    }
+    @Test
+    void createDueReminders_twice_onlyOneReminderForOverdueOpenTask() {
+
+        // Создаём три задачи
+        String overdueOpenId = createTask(rest, "Overdue open task");
+        String overdueDoneId = createTask(rest, "Overdue done task");
+        String futureTaskId = createTask(rest, "Future task");
+
+        // Получаем время через Clock
+        OffsetDateTime overdue = OffsetDateTime.ofInstant(
+                clock.instant().minus(Duration.ofHours(1)),
+                ZoneOffset.UTC
+        );
+
+        OffsetDateTime future = OffsetDateTime.ofInstant(
+                clock.instant().plus(Duration.ofHours(1)),
+                ZoneOffset.UTC
+        );
+
+        // Первая задача: просроченная и открытая
+        jdbc.sql("""
+            UPDATE tasks
+            SET due_at = :dueAt
+            WHERE id = :taskId
+            """)
+                .param("dueAt", overdue)
+                .param("taskId", Long.parseLong(overdueOpenId))
+                .update();
+
+        // Вторая задача: просроченная, но завершённая
+        jdbc.sql("""
+            UPDATE tasks
+            SET due_at = :dueAt,
+                status = 'DONE'
+            WHERE id = :taskId
+            """)
+                .param("dueAt", overdue)
+                .param("taskId", Long.parseLong(overdueDoneId))
+                .update();
+
+        // Третья задача: срок в будущем
+        jdbc.sql("""
+            UPDATE tasks
+            SET due_at = :dueAt
+            WHERE id = :taskId
+            """)
+                .param("dueAt", future)
+                .param("taskId", Long.parseLong(futureTaskId))
+                .update();
+
+        // Первый запуск планировщика
+        dueReminderJob.createDueReminders();
+
+        // Второй запуск планировщика
+        dueReminderJob.createDueReminders();
+
+        // Проверяем количество напоминаний
+        Assertions.assertEquals(
+                1L,
+                countRemindersByTaskId(overdueOpenId),
+                "Для просроченной открытой задачи должно быть одно напоминание"
+        );
+
+        Assertions.assertEquals(
+                0L,
+                countRemindersByTaskId(overdueDoneId),
+                "Для завершённой задачи напоминание создаваться не должно"
+        );
+
+        Assertions.assertEquals(
+                0L,
+                countRemindersByTaskId(futureTaskId),
+                "Для будущей задачи напоминание создаваться не должно"
+        );
+    }
+    @RepeatedTest(20)
+    void createDueReminders_fourThreads_onlyOneReminder() throws Exception {
+
+        int threadCount = 4;
+
+
+        String taskId = createTask(
+                rest,
+                "Parallel reminder " + UUID.randomUUID()
+        );
+
+
+        OffsetDateTime overdue = OffsetDateTime.ofInstant(
+                clock.instant().minus(Duration.ofHours(1)),
+                ZoneOffset.UTC
+        );
+
+        jdbc.sql("""
+            UPDATE tasks
+            SET due_at = :dueAt
+            WHERE id = :taskId
+            """)
+                .param("dueAt", overdue)
+                .param("taskId", Long.parseLong(taskId))
+                .update();
+
+
+        CountDownLatch ready = new CountDownLatch(threadCount);
+        CountDownLatch start = new CountDownLatch(1);
+
+        List<Future<?>> futures = new ArrayList<>();
+
+        try (ExecutorService pool =
+                     Executors.newFixedThreadPool(threadCount)) {
+
+            for (int i = 0; i < threadCount; i++) {
+
+                futures.add(pool.submit(() -> {
+
+                    ready.countDown();
+
+                    try {
+                        if (!start.await(10, TimeUnit.SECONDS)) {
+                            throw new IllegalStateException(
+                                    "Поток не дождался общего старта"
+                            );
+                        }
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        throw new RuntimeException("Поток был прерван до запуска напоминания", e);
+                    }
+
+                    dueReminderJob.createDueReminders();
+                }));
+            }
+
+            boolean allReady = ready.await(10, TimeUnit.SECONDS);
+
+
+            start.countDown();
+
+            Assertions.assertTrue(
+                    allReady,
+                    "Не все потоки подготовились к запуску"
+            );
+
+
+            for (Future<?> future : futures) {
+                future.get(60, TimeUnit.SECONDS);
+            }
+        }
+
+
+        Assertions.assertEquals(
+                1L,
+                countRemindersByTaskId(taskId),
+                "Четыре параллельных запуска должны создать только одно напоминание"
+        );
     }
 }

@@ -1,9 +1,6 @@
 package com.example.tasktracker.service;
 
-import com.example.tasktracker.dto.CreateTaskRequest;
-import com.example.tasktracker.dto.TaskStatisticsResponse;
-import com.example.tasktracker.dto.UpdateTaskRequest;
-import com.example.tasktracker.dto.UpdateTaskStatusRequest;
+import com.example.tasktracker.dto.*;
 import com.example.tasktracker.exception.ConflictException;
 import com.example.tasktracker.exception.InvalidStatusTransitionException;
 import com.example.tasktracker.exception.StaleTaskException;
@@ -189,6 +186,17 @@ public Task update(Long id, UpdateTaskRequest request,String username){
 
 public List<Task> getAllTasksForAdmin(){
         return taskRepository.findAll();
+}
+@Transactional
+public Task updateDueDate(Long id, UpdateTaskDueDateRequest request,String username){
+        Task task = taskRepository.findByIdAndOwner_Username(id,username)
+                .orElseThrow(() ->
+                new TaskNotFoundException("Обьект с таким id не найден"));
+        task.setDueAt(request.getDueAt());
+        Task saved = taskRepository.save(task);
+        log.info("Изменен срок выполнения задачи id={} владельцем {}",
+                saved.getId(),username);
+        return saved;
 }
 
 

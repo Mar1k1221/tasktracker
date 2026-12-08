@@ -9,10 +9,12 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
@@ -70,4 +72,14 @@ public interface TaskRepository extends JpaRepository<Task, Long> {
         TaskStatus getStatus();
         long getCount();
     }
+    @Modifying
+    @Query(value = """
+        INSERT INTO reminders (task_id, owner_id, due_at, created_at)
+        SELECT t.id, t.owner_id, t.due_at, :now
+        FROM tasks t
+        WHERE t.due_at <= :now
+          AND t.status NOT IN ('DONE', 'CANCELLED')
+        ON CONFLICT (task_id, due_at) DO NOTHING
+        """, nativeQuery = true)
+    int createDueReminders(@Param("now") Instant now);
 }

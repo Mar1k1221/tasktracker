@@ -3,6 +3,7 @@ package com.example.tasktracker.model;
 import jakarta.persistence.*;
 
 
+import java.time.Instant;
 import java.util.HashSet;
 import java.util.Set;
 @Entity
@@ -13,6 +14,8 @@ public class Task {
     private  Long id;
     @Version
     private Long version;
+    @Column(name = "due_at")
+    private Instant dueAt;
     @Column(nullable = false,length = 100)
     private  String title;
     @Column(length = 500)
@@ -30,6 +33,7 @@ public class Task {
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "owner_id",nullable=false)
     private AppUser owner;
+
 
 
     public Task(Long id, String title, String description, TaskPriority priority, TaskStatus status, Set<String> tags) {
@@ -96,7 +100,15 @@ public class Task {
         this.description = description;
     }
 
-public  boolean isEditable(TaskStatus status){
+    public Instant getDueAt() {
+        return dueAt;
+    }
+
+    public void setDueAt(Instant dueAt) {
+        this.dueAt = dueAt;
+    }
+
+    public  boolean isEditable(TaskStatus status){
     return status == TaskStatus.NEW;
 }
 }
