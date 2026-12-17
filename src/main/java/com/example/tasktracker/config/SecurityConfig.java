@@ -52,6 +52,10 @@ public class SecurityConfig {
                         .hasRole("ADMIN")
                         .requestMatchers("/api/tasks", "/api/tasks/**")
                         .authenticated()
+
+                        .requestMatchers("/api/exports", "/api/exports/**")
+                        .authenticated()
+
                         .anyRequest()
                         .denyAll()
 
